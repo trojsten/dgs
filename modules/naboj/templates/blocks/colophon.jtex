@@ -39,7 +39,7 @@
 \fontsize{8}{10}\selectfont
 \parbox[c]{\dimexpr\textwidth / 3\relax}{%
     \centering
-    \includegraphics[keepaspectratio = true, height = 20mm]%
+    \includegraphics[keepaspectratio = true, height = 15mm]%
         {build/(* module.id *)/(* competition.id *)/.static/logo/logo.pdf}%
 }%
 \parbox[c]{\dimexpr\textwidth - \textwidth / 3\relax}{%

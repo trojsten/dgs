@@ -160,6 +160,24 @@ VALID_TAGS: dict[str, str] = {
     'trigonometry': 'trigonometric identities do the work',
     'spherical-geometry': 'geometry on the surface of a sphere',
     'fractal': 'self-similarity, an infinite series of ever smaller copies',
+    # Both say the same thing about a problem: a given has to be *taken off the page*, because no
+    # word or symbol in the statement carries it. That matters to anyone picking problems --
+    # neither survives being read aloud, quoted in a plain-text list, or set for a competitor who
+    # cannot see the drawing.
+    #
+    # **A drawing that merely shows the arrangement does not earn either**, however much it helps
+    # and however little the words say: a circuit, a pulley system, a mechanical sketch is the
+    # ordinary notation of its subject, and reading which part joins which is not a measurement.
+    # `01/resistor-hexagon` gives its whole network in a drawing and is not tagged; its neighbour
+    # `01/ruler-centroid` is, because the plate it asks you to balance exists nowhere else and you
+    # must take its proportions off the page. The two sit next to each other and are the test.
+    #
+    # They do not overlap: a plotted curve is `from-graph`, anything else measured is
+    # `from-picture`.
+    'from-picture': 'a measurement has to be taken off the drawing -- a shape, a proportion, a '
+                    'position on a grid, a count -- that no word or symbol gives. Not a circuit '
+                    'or a layout the drawing merely shows',
+    'from-graph': 'a plotted curve has to be read -- values off its axes, a slope, an area',
 
     # -- flavour, not physics --------------------------------------------------------------------
     # These describe what kind of problem it is, and several are load-bearing: `incorrect` in
@@ -192,6 +210,16 @@ def valid_tag(tag: str) -> bool:
 
 
 class NabojStandaloneContext(renderer.StandaloneContext):
+    #: The tag vocabulary, on the class so that a tool can *offer* it rather than only be refused
+    #: by it. `tools/editor`'s grid fills a `tags:` cell from this, and the editor names no module
+    #: -- it asks the module's own context class, the way it already asks for `context_cls`
+    #: itself. The schema below is the same dict, as the predicate `valid_tag`.
+    #:
+    #: Named `tag_vocabulary` and not `tags`, although it is the vocabulary of the `tags:` key:
+    #: an instance's `tags` is *this problem's* tags, and one word meaning both the set of legal
+    #: values and one problem's choice from it is a confusion waiting for whoever adds the next
+    #: attribute here.
+    tag_vocabulary = VALID_TAGS
     _schema = renderer.StandaloneContext._schema | Schema({
         # Who did what, by role: `idea` is whoever thought of the problem, `problem`
         # whoever wrote the statement, `solution` whoever wrote up the solution. All three

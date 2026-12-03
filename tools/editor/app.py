@@ -1,7 +1,9 @@
 import argparse
 import collections
+import contextlib
 import functools
 import importlib
+import io
 import os
 import re
 import shutil
@@ -23,6 +25,7 @@ from descriptors import (
     load_modules,
     scope_depth,
 )
+import yaml
 from flask import Flask, jsonify, render_template, request, send_file
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -34,6 +37,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # this app already launches with `cwd=REPO_ROOT`.
 sys.path.insert(0, str(REPO_ROOT))
 os.chdir(REPO_ROOT)
+from core import metaedit
 from core.audit import audit as run_audit
 from core.audit import build as audit_build
 from core.audit import macros as audit_macros
@@ -328,7 +332,7 @@ def read_if_exists(path):
 #: `audit.html` links its two unversioned, which is how a change to the audit page could reach a
 #: browser that keeps showing the old one. Both pages are versioned off the newest of the set, so
 #: one list serves both.
-_ASSETS = ("style.css", "highlight.js", "app.js", "audit.css", "audit.js")
+_ASSETS = ("style.css", "highlight.js", "app.js", "audit.css", "audit.js", "grid.js")
 
 
 def asset_version() -> str:
@@ -802,6 +806,116 @@ def api_save():
     return jsonify({"ok": True})
 
 
+#: The keys the grid edits, and where a *new* one goes in a meta that has not got it. The anchors
+#: follow the order the corpus already writes -- `authors:` then `tags:` then the content keys --
+#: so a problem gaining a `difficulty:` gains it where a reader looks for it rather than at the
+#: top of the file above the credits.
+#:
+#: It is an allowlist because this route is the grid's cell writer and nothing else. The whole
+#: file stays editable through `/api/save`, which is where a change to an `eq:` entry belongs;
+#: what an allowlist buys is that a mistyped path is refused by name here instead of reaching
+#: `metaedit` as a plausible-looking key nobody meant.
+GRID_KEYS = {
+    ("tags",): ("authors",),
+    ("authors", "idea"): (),
+    ("authors", "problem"): (),
+    ("authors", "solution"): (),
+    ("difficulty",): ("authors", "tags"),
+    ("similar",): ("authors", "tags", "difficulty"),
+    ("requires",): ("authors", "tags", "difficulty", "similar"),
+}
+
+
+@app.post("/api/meta/<module>/<path:unit>")
+def api_meta(module, unit):
+    """
+    Set **one key** of a unit's `meta.yaml`, textually, and say what it now holds.
+
+    This is what makes the audit grid editable, and it is a separate route from `/api/save`
+    because the two write for different reasons. A save flushes the buffers the editor has on
+    screen, so it owns the whole file; this one is given a key and a value by a page that has
+    never read the file, and has to leave every other byte of it exactly as it found it --
+    including the comments, which 748 of the 1374 problem metas carry and several of which hold
+    the argument for what they say. `core.metaedit` is the line edit, with a parse either side
+    as the proof that nothing else moved.
+
+    **Validated before it is written, by the module's own schema.** `cli.context_cls(...)` is
+    the same class the renderer builds and `/api/evaluate` already borrows, so a tag outside
+    `VALID_TAGS` or a non-integer difficulty is refused here with the schema's own message
+    rather than discovered at the next build. The order is assign, validate, write: a refusal
+    leaves the file untouched.
+    """
+    body = request.get_json()
+    resolved = Unit(module, unit, body.get("lang"))
+    key = tuple(body.get("path") or ())
+    if key not in GRID_KEYS:
+        raise BadRequest(f"{'.'.join(key) or '(empty)'} is not a key this route edits; "
+                         f"the whole file is editable through /api/save.")
+    if "value" not in body:
+        raise BadRequest("`value` is required -- pass null to remove the key.")
+    if not resolved.meta_path.is_file():
+        raise BadRequest(f"{resolved.name} has no meta.yaml yet.")
+
+    with BUILD_LOCK:
+        text = resolved.meta_path.read_text()
+        try:
+            edited = metaedit.assign(text, key, body["value"], after=GRID_KEYS[key])
+        except metaedit.MetaEditError as e:
+            return jsonify({"ok": False, "error": str(e)})
+        invalid, validated = meta_refusal(resolved, edited)
+        if invalid is not None:
+            return jsonify({"ok": False, "error": invalid})
+        if edited != text:
+            write_through(resolved.meta_path, edited)
+
+    # Deliberately not the new file. The page sent the value and knows what it sent, and a meta
+    # is up to five kilobytes of `eq:` -- answering with all of it on every cell would make the
+    # response bigger than the whole table it is editing.
+    return jsonify({"ok": True, "changed": edited != text, "validated": validated})
+
+
+def meta_refusal(unit, text):
+    """
+    Why the module's schema refuses this meta, and whether a schema was consulted at all.
+
+    A module with no standalone renderer has no schema to ask, and that is reported rather than
+    treated as a pass: the structural gate -- `metaedit`'s parse either side of the line edit --
+    still holds, so what is written is a well-formed document with one key changed, but nothing
+    has checked that a tag is in the vocabulary. The response carries the flag so the page can
+    say which of the two it got.
+    """
+    try:
+        cli = module_cli(unit.module)
+    except BadRequest:
+        return None, False
+    try:
+        meta = cli.context_cls(str(unit.meta_path), unit.meta_path, text=text)
+        meta.add(id=unit.meta_path.parent.name)
+        # `Context.validate` pprints the data *and* the whole schema to stdout before raising,
+        # under a `[FATAL]`. That is right for a build, where the exception ends the run and the
+        # dump is all anybody gets; here the refusal is a routine answer to a mistyped cell and
+        # travels back as the response, so the console copy is noise -- fifty lines of schema per
+        # keystroke, saying `FATAL` about something nothing has failed at.
+        with contextlib.redirect_stdout(io.StringIO()):
+            meta.validate()
+    except Exception as e:
+        return schema_complaint(e), True
+    return None, True
+
+
+def schema_complaint(e):
+    """
+    The one line of a validation failure worth showing in a cell.
+
+    `schema` builds its message outside in -- `Key 'tags' error:` first and the value that
+    actually offended last -- so the first line, which is what `one_line` takes and what every
+    other route here wants, is the one line that says nothing. `valid_tag('bounce') should
+    evaluate to True` is jargon and it names `bounce`, which is the whole question.
+    """
+    autos = [line for line in (getattr(e, "autos", None) or []) if line]
+    return elide(autos[-1], 200) if autos else one_line(e)
+
+
 @app.post("/api/render")
 def api_render():
     body = request.get_json()
@@ -1128,6 +1242,59 @@ def stats_json(stats):
     }
 
 
+@app.get("/api/audit/vocabulary/<module>")
+def api_audit_vocabulary(module):
+    """
+    What a grid cell may be filled *with*: the tag vocabulary, and the people already credited.
+
+    Both exist to stop the same mistake, which is inventing a value that is nearly one that
+    exists. A tag outside the vocabulary is refused by the schema, so offering the list turns a
+    rejected save into a pick; a **name** is refused by nothing at all, and the corpus has
+    already had three spellings of one person proposed in an afternoon. So the names come with
+    their counts and the page orders by them: `Kvík` at 149 is the spelling, `Kvik` at 1 is a
+    typo, and nothing but the two numbers side by side says so.
+
+    It is a module-wide pass and reads every meta the module has -- about 1374 for Náboj, a
+    fraction of a second, once per page load. Scoping it to the open volume would defeat it:
+    the spelling to match is whatever the *other* volumes use.
+    """
+    resolved = MODULES.get(module)
+    if resolved is None:
+        raise BadRequest(f"Unknown module: {module!r}")
+
+    people = collections.Counter()
+    metas = 0
+    for unit in discover_units(resolved):
+        meta_path = resolved.root / unit / "meta.yaml"
+        if not meta_path.is_file():
+            continue
+        try:
+            data = yaml.safe_load(meta_path.read_text()) or {}
+        except yaml.YAMLError:
+            continue
+        metas += 1
+        authors = data.get("authors")
+        if isinstance(authors, dict):
+            for named in authors.values():
+                if isinstance(named, list):
+                    people.update(name for name in named if isinstance(name, str))
+
+    try:
+        vocabulary = dict(getattr(module_cli(resolved).context_cls, "tag_vocabulary", {}) or {})
+    except BadRequest:
+        vocabulary = {}
+
+    return jsonify({
+        "module": module,
+        "metas": metas,
+        # tag -> what it means, which is worth carrying: `oscillation` against `pendulum` and
+        # `electricity` against `circuit` are umbrella-and-narrower pairs, and the gloss is the
+        # only thing that says which is which at the moment somebody is choosing one.
+        "tags": vocabulary,
+        "people": [{"name": name, "n": n} for name, n in people.most_common()],
+    })
+
+
 @app.get("/audit")
 def audit_index():
     return render_template("audit.html", assets=asset_version())
@@ -1194,6 +1361,9 @@ def api_audit_scope(module, scope):
                 "tags": (unit.meta or {}).get("tags") or [],
                 "authors": (unit.meta or {}).get("authors")
                            if isinstance((unit.meta or {}).get("authors"), dict) else None,
+                # Editorial metadata the grid writes back. `difficulty` is 1 of 1374 today and
+                # is what a textbook ordering would need, so the column exists to be filled.
+                "difficulty": (unit.meta or {}).get("difficulty"),
                 "templating": {block: len((unit.meta or {}).get(block) or {})
                                for block in ("values", "derived", "eq")},
                 "files": {lang: sorted(files) for lang, files in unit.translated.items()},

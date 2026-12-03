@@ -288,6 +288,15 @@ function overviewRow(table, row) {
 // --- one volume -------------------------------------------------------------
 
 async function openScope(module, scope) {
+  // Leaving the volume would take the open cells with it, and they hold the only copy of what
+  // was typed. Nothing is written and nothing is dropped: the page says so and stays put.
+  if (MetaGrid.unsaved.size && !(state.scope?.module === module && state.scope?.scope === scope)) {
+    setStatus(`${unsavedWord(MetaGrid.unsaved.size)} in ${state.scope.scope} \u2014 `
+              + "save or discard before leaving the volume", "error");
+    const hash = `#${state.scope.module}/${state.scope.scope}`;
+    if (location.hash !== hash) history.replaceState(null, "", hash);
+    return;
+  }
   state.scope = { module, scope };
   // so the page can be linked to and survives a reload
   const hash = `#${module}/${scope}`;
@@ -298,7 +307,13 @@ async function openScope(module, scope) {
   el("detail-body").appendChild(node("p", "placeholder", "Reading…"));
   renderOverview();
   try {
-    state.detail = await fetchJSON(`/api/audit/scope/${module}/${scope}`);
+    // The vocabulary is a module-wide pass and the scope is one volume, so they go together
+    // rather than in series -- and the vocabulary is the slower of the two.
+    const [detail] = await Promise.all([
+      fetchJSON(`/api/audit/scope/${module}/${scope}`),
+      MetaGrid.vocabulary.module === module ? Promise.resolve() : MetaGrid.load(module),
+    ]);
+    state.detail = detail;
     renderDetail();
     setStatus("");
   } catch (e) {
@@ -314,7 +329,25 @@ function visibleFindings() {
     .filter((f) => !(state.hideInfo && f.severity === "info"));
 }
 
+/**
+ * Redrawing the table takes every open cell down with it, so it is a *close* and obeys the same
+ * rule as every other close: it waits. The redraw is remembered rather than dropped, and runs
+ * by itself the moment the last cell settles -- which is also why it waits on a request in
+ * flight and not only on unsaved text, since a row rebuilt mid-save would show the old value
+ * and then never hear the answer.
+ */
+let pendingRedraw = false;
+
 function renderDetail() {
+  if (!MetaGrid.settled()) {
+    pendingRedraw = true;
+    if (MetaGrid.unsaved.size) {
+      setStatus(`${unsavedWord(MetaGrid.unsaved.size)} \u2014 the table will redraw once `
+                + "they are saved or discarded", "error");
+    }
+    return;
+  }
+  pendingRedraw = false;
   const body = el("detail-body");
   body.innerHTML = "";
   const d = state.detail;
@@ -596,8 +629,14 @@ function translationHeader(t, d) {
   top.appendChild(spanningHead("", "id",
                                "The problem's directory name. Click it to open the editor."));
   top.appendChild(spanningHead("tags", "tags",
-                               "Tags from the meta, against the 54-entry vocabulary."));
+                               "Tags from the meta, against the vocabulary. Arrows move, typing "
+                               + "edits; Enter is the only thing that writes, Escape twice throws "
+                               + "the typing away, and anything else leaves the cell open."));
   for (const [role, help] of AUTHOR_ROLES) top.appendChild(spanningHead("author", role, help));
+  top.appendChild(spanningHead("num diff", "diff",
+                               "`difficulty:` \u2014 an integer, and the metadata a textbook "
+                               + "ordering needs. 1 of the 1374 metas carries one. Blank to "
+                               + "remove it."));
   for (const [kind, label, help] of STATUS_KINDS) {
     top.appendChild(spanningHead("num status", label, `${kind} \u2014 ${help} ${MARK_LEGEND}.`));
   }
@@ -650,6 +689,45 @@ function sharedCells(tr, d, unit) {
 }
 
 
+/**
+ * One editable meta cell, or a plain one where there is nothing to edit.
+ *
+ * The value is written back into `state.detail` on success, so that a re-render -- a sort, a
+ * filter, the next build check -- shows what was typed rather than what the last scope fetch
+ * said. Refetching the scope after every keystroke would be the alternative and would cost a
+ * full source pass per cell.
+ */
+function metaCell(d, unit, path, options) {
+  if (!unit.has_meta) {
+    const td = node("td", `${options.className} absent`);
+    td.title = "no meta.yaml";
+    return td;
+  }
+  const scalar = options.scalar;
+  return editableCell({
+    label: `${unit.problem} ${path.join(".")}`,
+    className: options.className,
+    value: options.value,
+    placeholder: options.placeholder,
+    separator: options.separator,
+    suggestions: options.suggestions,
+    render: (v) => (scalar ? (v === null || v === undefined ? "" : String(v))
+                           : joinTokens(v, options.separator)),
+    parse: (text) => {
+      if (!scalar) return splitTokens(text, options.separator);
+      if (!text.trim()) return null;        // blank removes the key, which is what absent means
+      if (!/^\d+$/.test(text.trim())) throw new Error("a difficulty is a whole number");
+      return parseInt(text.trim(), 10);
+    },
+    save: async (value) => {
+      await saveMetaKey(d.module, unit.unit, path, value);
+      if (path.length === 1) unit[path[0]] = value;
+      else unit[path[0]][path[1]] = value;
+    },
+  });
+}
+
+
 function problemTable(d) {
   const byUnit = {};
   for (const f of visibleFindings()) {
@@ -682,27 +760,33 @@ function problemTable(d) {
     first.appendChild(link);
     tr.appendChild(first);
 
-    // the text columns are clipped rather than wrapped, so the title carries what does not fit
-    const tagText = (unit.tags ?? []).join(" ");
-    const tagCell = node("td", "tags", tagText);
-    if (tagText) tagCell.title = tagText;
-    tr.appendChild(tagCell);
+    tr.appendChild(metaCell(d, unit, ["tags"], {
+      className: "tags", separator: " ", suggestions: MetaGrid.tagSuggestions(),
+      value: unit.tags ?? [], placeholder: "no tags",
+    }));
 
     for (const [role] of AUTHOR_ROLES) {
-      const named = unit.authors?.[role] ?? [];
-      const td = node("td", "author", named.join(", "));
-      if (named.length) td.title = named.join(", ");
+      // A problem with no `authors:` mapping at all is a different thing from one recording
+      // nobody, and only the first cannot be edited here -- `/api/meta` will not invent the
+      // block, because a meta missing it is missing more than a name.
       if (!unit.authors) {
-        // no `authors` mapping at all, which is not the same as one recording nobody
-        td.className += " absent";
-        td.textContent = unit.has_meta ? "\u2014" : "";
+        const td = node("td", "author absent", unit.has_meta ? "\u2014" : "");
         td.title = unit.has_meta ? "no `authors` mapping in the meta" : "no meta.yaml";
-      } else if (!named.length) {
-        td.className += " absent";
-        td.title = `authors.${role} is empty \u2014 unrecorded, which is the honest value`;
+        tr.appendChild(td);
+        continue;
       }
-      tr.appendChild(td);
+      tr.appendChild(metaCell(d, unit, ["authors", role], {
+        className: "author", separator: ",", suggestions: MetaGrid.peopleSuggestions(),
+        value: unit.authors[role] ?? [],
+        placeholder: `authors.${role} is empty \u2014 unrecorded, which is the honest value`,
+      }));
     }
+
+    tr.appendChild(metaCell(d, unit, ["difficulty"], {
+      className: "num diff", value: unit.difficulty ?? null, scalar: true,
+      placeholder: "no difficulty recorded",
+    }));
+
     for (const [kind] of STATUS_KINDS) tr.appendChild(statusCell(unit.status?.[kind]));
 
     for (const lang of d.stats.language_list) translationCells(tr, d, unit, lang);
@@ -903,9 +987,61 @@ async function applyCapabilities() {
   }
 }
 
+// --- unsaved cells ----------------------------------------------------------
+
+function unsavedWord(n) {
+  return n === 1 ? "1 unsaved cell" : `${n} unsaved cells`;
+}
+
+/**
+ * The band that appears when a cell is holding text that is not on disk.
+ *
+ * It exists because the grid deliberately does **not** write when a cell loses focus, which
+ * means an unsaved cell can be three screens up. So the count is always on screen, it names the
+ * first one, and the two things that resolve it -- write them, throw them away -- are buttons
+ * saying how many they will act on. Nothing here writes on its own.
+ */
+function wireUnsaved() {
+  const bar = el("unsaved");
+  const count = el("unsaved-count");
+
+  MetaGrid.onchange = (n, settled) => {
+    bar.hidden = n === 0;
+    if (n) {
+      const first = MetaGrid.cells()[0];
+      count.textContent = `${unsavedWord(n)}${first ? ` \u2014 first: ${first.label}` : ""}`;
+      el("unsaved-save").textContent = n === 1 ? "Save it" : `Save all ${n}`;
+    }
+    // A redraw that was asked for while a cell was open runs as soon as the last one settles.
+    if (settled && pendingRedraw) setTimeout(renderDetail, 0);
+  };
+
+  el("unsaved-go").addEventListener("click", () => MetaGrid.cells()[0]?.reveal());
+  el("unsaved-save").addEventListener("click", () => {
+    const n = MetaGrid.unsaved.size;
+    const refused = MetaGrid.saveAll();
+    setStatus(refused ? `${refused} of ${n} would not parse and are still open`
+                      : `${n} saved`, refused ? "error" : "ok");
+  });
+  el("unsaved-discard").addEventListener("click", () => {
+    const n = MetaGrid.unsaved.size;
+    MetaGrid.discardAll();
+    setStatus(`${unsavedWord(n)} thrown away`, "");
+  });
+
+  // The last close there is. The browser writes the wording, and will only ask at all if the
+  // page has been interacted with -- which, by construction, it has.
+  window.addEventListener("beforeunload", (e) => {
+    if (!MetaGrid.unsaved.size) return;
+    e.preventDefault();
+    e.returnValue = "";
+  });
+}
+
 async function boot() {
   wireErrorReporting();
   wireResizer();
+  wireUnsaved();
   el("refresh-btn").addEventListener("click", () => refresh());
   await applyCapabilities();
   el("build-btn").addEventListener("click", runBuildChecks);

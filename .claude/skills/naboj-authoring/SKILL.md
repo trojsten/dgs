@@ -1,6 +1,6 @@
 ---
 name: naboj-authoring
-description: Author, edit, and debug Náboj competition problem sources (source/naboj/**) using DGS's Markdown+Jinja+LaTeX pipeline. Use whenever the user is creating a new problem, editing problem.md / solution.md / answer.md / meta.yaml under source/naboj/phys/*/problems/** or source/naboj/chem/*/problems/**, debugging mdcheck violations, Jinja MissingVariablesError, pandoc/XeLaTeX errors, or extending core/ or modules/naboj (new filters, new physical constants in core/data/constants.yaml, new LaTeX macros in core/latex/*.tex, new templates in modules/naboj/templates). Applies to all Náboj volumes (phys/26, phys/27, phys/28, chem/*, ...) — the format is stable across volumes with only minor differences.
+description: Author, edit, and debug Náboj competition problem sources (source/naboj/**) using DGS's Markdown+Jinja+LaTeX pipeline. Use whenever the user is creating a new problem, editing problem.md / solution.md / answer.md / meta.yaml under source/naboj/phys/*/problems/** or source/naboj/chem/*/problems/**, debugging mdcheck violations, Jinja MissingVariablesError, pandoc/XeLaTeX errors, or extending core/ or modules/naboj (new filters, new physical constants in core/data/constants.yaml, new LaTeX macros in core/latex/*.tex, new templates in modules/naboj/templates), and whenever a problem's figure is drawn, restyled or recovered from an old booklet (.svg / .tikz line weights, label size, arrowheads). Applies to all Náboj volumes (phys/26, phys/27, phys/28, chem/*, ...) — the format is stable across volumes with only minor differences.
 ---
 
 # Náboj problem authoring (DGS)
@@ -36,6 +36,8 @@ style linter (`core/mdcheck`) runs, and pandoc converts to TeX using DGS's custo
   `references/latex-macros.md`.
 - Style linter failures (missing spaces around `=`, `\SI` vs `\qty`, label conventions,
   `\frac` in answers, …) → `references/markdown-extensions.md` §Style checker.
+- Drawing or restyling a figure (`.svg`, `.tikz`) — line weights, label size, arrowheads,
+  what `height:` implies → `references/drawings.md`.
 
 ## Ground rules
 
@@ -53,7 +55,14 @@ style linter (`core/mdcheck`) runs, and pandoc converts to TeX using DGS's custo
    `problem.md` equations get no label at all.
 6. **Answers use `\dfrac`, not `\frac`.** `mdcheck` enforces this on `answer.md` /
    `answer-also.md` / `answer-interval.md`.
-7. **Two-pass rendering matters.** If a value expands into a `\qty{…}` that itself contains
+7. **In a figure, an object is heavier than a helper line.** A ladder, a block, a vessel
+   wall is a thing in the problem and is drawn heavy; a force, a dimension, an angle arc, a
+   construction line is imaginary and is drawn light — about half the weight — and the outline
+   of a body that is already a filled region is lighter still. The old booklets often have this
+   backwards and are not the precedent. Weights are ratios of the figure's long side, never
+   point sizes, because a figure is scaled to its `pictures:` `height:`. See
+   `references/drawings.md`.
+8. **Two-pass rendering matters.** If a value expands into a `\qty{…}` that itself contains
    Jinja tags (e.g. from a MathObject), it still gets rendered on the second pass. Don't
    try to escape or defer — just write the natural thing.
 

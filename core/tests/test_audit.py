@@ -137,6 +137,18 @@ class TestMetadata:
         meta = 'authors:\n  idea: []\n  problem: []\n  solution: []\ntags: []\n'
         assert 'tags-empty' in ids(run(tmp_path, meta=meta))
 
+    def test_a_mechanical_tag_alone_is_still_untagged(self, tmp_path):
+        # `from-picture` was applied by a sweep to every statement with a figure, so it says
+        # nothing about whether anyone has tagged the problem.
+        meta = ("authors:\n  idea: []\n  problem: []\n  solution: []\n"
+                "tags: ['from-picture']\n")
+        assert 'tags-empty' in ids(run(tmp_path, meta=meta))
+
+    def test_a_real_tag_beside_a_mechanical_one_is_quiet(self, tmp_path):
+        meta = ("authors:\n  idea: []\n  problem: []\n  solution: []\n"
+                "tags: ['kinematics', 'from-picture']\n")
+        assert 'tags-empty' not in ids(run(tmp_path, meta=meta))
+
     def test_tag_unknown(self, tmp_path):
         meta = ("authors:\n  idea: []\n  problem: []\n  solution: []\n"
                 "tags: ['not-a-real-tag']\n")
@@ -1810,6 +1822,86 @@ class TestDisplayParagraph:
                         "text\n$$\n    \\begin{array}{rcl}\n        x &=& 1.\n"
                         "    \\end{array}\n$$ {#eq:t:a}\n\nDalsia veta.\n"}}
         assert 'display-paragraph' not in ids(run(tmp_path, files=files))
+
+
+class TestDisplayTrailingText:
+    """
+    A display reference expands to a whole `$$ … $$ {#eq:…}` block, so its line is spoken for.
+
+    The stray stop is the case this exists for, and it was invisible to every other check: a
+    trailing `.` takes the line out of `RE_DISPLAY_REF`, which is anchored at end of line, so
+    `display-paragraph` could not see the block at all.
+    """
+
+    def message(self, report):
+        return next(f.message for f in report.findings if f.check == 'display-trailing-text')
+
+    def test_a_stop_after_a_display_that_already_has_one(self, tmp_path):
+        files = {'hu': {'solution.md': "szoveg\n(§ eq.a|disp('.') §).\n\nTovabb.\n"}}
+        report = run(tmp_path, files=files)
+        assert 'display-trailing-text' in ids(report)
+        assert 'already ends with `.`' in self.message(report)
+
+    def test_a_comma_after_a_display_that_asked_for_none(self, tmp_path):
+        """The fix is the other one -- put it in the filter -- so the message says so."""
+        files = {'hu': {'solution.md': "szoveg\n(§ eq.a|disp §),\nmert valami.\n"}}
+        report = run(tmp_path, files=files)
+        assert 'display-trailing-text' in ids(report)
+        assert "disp(',')" in self.message(report)
+
+    def test_the_suffix_spelling_is_seen_too(self, tmp_path):
+        files = {'de': {'solution.md': "text\n(§ eq.a|dispd §).\n\nWeiter.\n"}}
+        assert 'display-trailing-text' in ids(run(tmp_path, files=files))
+
+    def test_prose_after_a_display_that_ended_the_sentence(self, tmp_path):
+        """`29/curveball`: the stop lands mid-sentence and `sein.` ends it a line later."""
+        files = {'de': {'solution.md': "text\n(§ eq.a|disp('.') §) sein.\n\nWeiter.\n"}}
+        report = run(tmp_path, files=files)
+        assert 'display-trailing-text' in ids(report)
+        assert 'carries it on' in self.message(report)
+
+    def test_prose_after_a_comma_is_quiet(self, tmp_path):
+        """
+        The filter ends its output with a newline, so the clause already renders on its own
+        line: `22/hop` is byte-identical whichever way the source is written. The first version
+        of this check called it a defect, and the render is what said otherwise.
+        """
+        files = {'hu': {'solution.md': "szoveg\n(§ eq.a|disp(',') §) amelynek ket van.\n"}}
+        assert 'display-trailing-text' not in ids(run(tmp_path, files=files))
+
+    def test_chained_displays_on_one_line_are_quiet(self, tmp_path):
+        """`pool/bouncy-l` writes three and two connectives, and all five render correctly."""
+        files = {'sk': {'solution.md':
+                        "text\n(§ eq.a|dispc §) cize (§ eq.b|disp §) a navyse (§ eq.c|alignd §)\n"}}
+        assert 'display-trailing-text' not in ids(run(tmp_path, files=files))
+
+    def test_a_display_alone_on_its_line_is_quiet(self, tmp_path):
+        files = {'sk': {'solution.md': "text\n(§ eq.a|disp('.') §)\n\nDalsia veta.\n"}}
+        assert 'display-trailing-text' not in ids(run(tmp_path, files=files))
+
+    def test_an_inline_reference_keeps_its_stop(self, tmp_path):
+        """
+        `|inl` emits `$…$`, so the stop after it is the sentence's and belongs exactly there.
+        Reporting it would condemn the commonest correct shape in the corpus.
+        """
+        files = {'sk': {'solution.md': "Vieme, ze (§ eq.a|inl §). Dalsia veta.\n"}}
+        assert 'display-trailing-text' not in ids(run(tmp_path, files=files))
+
+    def test_a_bracket_closing_a_footnote_is_quiet(self, tmp_path):
+        """
+        `28/a12-speed` puts a display inside an inline footnote in five languages, and the `]`
+        is the footnote's own rather than something left over after the block.
+        """
+        files = {'sk': {'solution.md':
+                        "cas,^[Pozn.\n(§ eq.vt|disp('.') §)] teda\n(§ eq.av|disp('.') §)\n"}}
+        assert 'display-trailing-text' not in ids(run(tmp_path, files=files))
+
+    def test_the_arr_column_spec_is_not_mistaken_for_punctuation(self, tmp_path):
+        """`arr` takes its columns first, so a one-argument call asks for no stop at all."""
+        files = {'sk': {'solution.md': "text\n(§ eq.a|arr('rcl') §).\n\nDalsia.\n"}}
+        report = run(tmp_path, files=files)
+        assert 'display-trailing-text' in ids(report)
+        assert "disp('.')" in self.message(report)      # not "already ends with `rcl`"
 
     def test_a_literal_array_ending_in_a_comma_wants_no_break(self, tmp_path):
         """And the close must not read as "no punctuation" and invert the verdict."""

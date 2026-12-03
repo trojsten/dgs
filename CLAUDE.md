@@ -184,6 +184,36 @@ nothing is cached — except the two checks that cannot be answered by reading f
 `build/.audit/` with a fingerprint of the sources: the build checks, which shell out to the build, and
 the macro sweep.
 
+### A tag says what a problem is about; two say where its data is
+
+`from-picture` and `from-graph` are the exceptions, and they are worth knowing because they are
+the only tags a *sweep* can apply. Both mean the same thing -- part of what the problem gives
+you is not in its sentences -- and they split on what has to be read: a plotted curve is
+`from-graph` (`25/public-transport`, `19/pv-to-vt`, `28/leaky-graph`), anything else is
+`from-picture` (`29/electro-lines`, `03/resistor-web`, `11/dripping`). They do not overlap.
+
+**The criterion is a measurement, not a figure.** 511 problems print a figure in their
+statement and that is *not* the test -- a circuit, a pulley system, a mechanical sketch is the
+ordinary notation of its subject, and reading which part joins which is not reading a value.
+`01/resistor-hexagon` gives its entire network in a drawing and is not tagged; its neighbour
+`01/ruler-centroid` is, because the plate it asks you to balance exists nowhere else and its
+proportions have to come off the page. Those two are next to each other and are the test to
+apply.
+
+What the tag therefore covers is a shape to be measured (`02/cross`, `04/figure-centroid`,
+`pool/filling-small`), a photograph (`11/dripping`, `12/ball-machine`), a position on a grid
+(`16/lasers`, `25/nonogram`), a count (`29/electro-lines`), an inventory of parts offered in the
+drawing (`03/wire-it-up`), and a set of pictures to be matched (`chem/02/geomag`). **52 problems
+carry one of the two**, 21 of them `from-graph`. Every one was read; a regex over the statements
+proposed 44 candidates for `from-graph` of which 15 were real, and missed 6 more, so the words
+do not decide this.
+
+**They do not count as tagging a problem**, and `core/audit/checks.py`'s `MECHANICAL_TAGS` is
+where that is written down. A sweep applied them without anyone looking at the physics, so
+`tags-empty` goes on reporting a problem whose only tags are these -- 32 chemistry problems are
+in exactly that state. Every other tag in the vocabulary, `creative` and `troll` as much as
+`kinematics`, was chosen by a person and counts.
+
 ### An id names one problem in the whole competition
 
 `unit-id-duplicate` says so, and it is the **only** thing that does: the filesystem enforces
@@ -1110,6 +1140,157 @@ and most other rules are still meaningful on source.
 
 Known checker gap: `format_general` emits Python's `e+NN`, and the "spaces around
 `+`" rule flags it (`\qty{1.737e+06}{...}`). Not an authoring error — ignore.
+
+## A meta is edited one key at a time, and never round-tripped
+
+The `/audit` grid writes `tags:`, the three `authors:` roles and `difficulty:` straight into
+`meta.yaml`, through `POST /api/meta/<module>/<unit>` -- one key per request. It is the editable
+half of a view that was already the right one: a row per problem, grouped by volume, with the
+tags and the credits beside each other. Everything else about a meta is still edited as text
+through `/api/save`, which is where a change to an `eq:` entry belongs.
+
+**`yaml.safe_load` then `yaml.dump` is not available here, and that is the whole design
+constraint.** 748 of the 1374 problem metas carry comments and several of them carry the
+*argument* for what they say -- why `28/central-lamp` ignores `answer-literal`, which of two
+constants a solution quotes, which ball of `pool/klop-klonk` is the heavy one. A dump deletes all
+of it, silently, and reflows the rest; ruamel would keep the comments and still normalise quoting
+and flow style across the corpus. So `core/metaedit.py` is a **line edit**, and the parse is the
+safety net rather than the mechanism: `assign` rewrites one line, then loads the document before
+and after and refuses unless the only difference is at the path it was asked about.
+
+**Nothing is serialised; one line is emitted.** Reading is `yaml.safe_load`, the build's own
+reader, and there is no dump anywhere -- what writes is a ten-line emitter covering the three
+shapes these keys hold: a flow list of strings, an integer, and absent. So the hand-written YAML
+in the whole arrangement is `quote()`, which doubles a `'` for a single-quoted scalar and escapes
+`\` and `"` for a double-quoted one.
+
+**Which is why the check has two halves, and had only one for a while.** *Nothing else moved* is
+what makes the line edit safe; *this key reads back as what was asked for* is what makes the
+emitter safe -- and that was the missing one, because `strip` takes the edited path out of both
+documents before comparing them, so the one value a call actually wrote was the one value nothing
+looked at. A mangled name would have parsed, satisfied the schema as a string, and been reported
+as a success. Both halves run on every call now, so the writer is its own round-trip test.
+
+It is not a hypothetical. **PyYAML reads `a\rb` inside a quoted scalar back as `a b`** -- the
+document parses, the schema sees a string, and the name is silently not the name; the value check
+refuses it, and refuses a control character the same way. 49 shapes of hostile string are pinned
+in `core/tests/test_metaedit.py`, in both quote styles and through both the replace and the
+insert path.
+
+**The gate is that a no-op is a no-op.** Assign every one of those keys the value it already
+holds, over all 1374 metas, and every file must come back byte-identical -- which is the one
+measurement that says the line editor finds the right key in every real file rather than in the
+ones somebody thought to test. Two things had to follow the file rather than a house style
+before that passed: chem writes `["?"]` at four spaces where phys writes `['Kvík']` at two, so
+the quote character is read off the value being replaced and falls back to the document's
+majority; and the whitespace each side of the value is kept, because an author who lined a
+comment up against its neighbours meant to.
+
+It says no rather than guessing, and the refusals are the interesting part:
+
+- **one or two keys deep**, which is every queryable scalar a problem meta has;
+- **single-line values only.** A key whose value continues onto the next line -- a block scalar,
+  a block sequence -- is refused by name. All 1374 `tags:` and all 1215 `idea:` are single-line
+  flow lists, so this costs nothing today and cannot shred an `eq:` entry tomorrow;
+- **a `#` inside a quoted value is not a comment**, so the scan tracks quote state rather than
+  looking for ` #`. Truncating a value into a comment and writing it back as one is the failure
+  that has no symptom.
+
+**Validated before it is written, by the module's own schema.** `cli.context_cls(...)` is the
+class the renderer builds and `/api/evaluate` already borrows, so a tag outside `VALID_TAGS` is
+refused with the schema's own message instead of surfacing at the next build. The order is
+assign, validate, write, so a refusal leaves the file untouched; a module with no standalone
+renderer has no schema to ask and the response says `validated: false` rather than implying one
+passed. Two details of the message: `schema` builds it outside in, so the **last** line is the one
+naming the value that offended (`valid_tag('bounce') should evaluate to True`) and the first says
+only `Key 'tags' error:` -- the opposite of what `one_line` wants everywhere else. And
+`Context.validate` pprints the data and the whole schema to stdout under a `[FATAL]` before
+raising, which is right for a build and is fifty lines of noise per mistyped cell, so the route
+redirects it.
+
+**The vocabulary is offered, not just enforced.** `/api/audit/vocabulary/<module>` serves the tag
+set with each tag's gloss -- `oscillation` against `pendulum` is an umbrella and its narrower tag,
+and the gloss is the only thing that says so at the moment somebody is choosing -- and every name
+already credited anywhere in the module, **with its count**. The counts are the point: a tag
+outside the vocabulary is refused by the schema, while a misspelt *name* is refused by nothing at
+all, and `Kvík` at 207 beside `Kvik` at 1 is the only thing that says which is the person. The
+attribute is `NabojStandaloneContext.tag_vocabulary`, asked for by name so the editor still names
+no module.
+
+### Enter is the only thing that writes
+
+**A cell that loses focus is not an instruction to overwrite a file.** The first version of this
+committed on blur, reasoning that losing a keystroke to a stray click is the thing a grid must
+never do -- which is true, and is an argument for not *discarding* on blur, not for saving. A
+click lands wherever the eye went. So the rule is one sentence: **Enter writes; nothing else
+does** -- not blur, not Tab, not switching volume, not closing the tab.
+
+A cell left with text in it stays **open and unsaved**: nothing reaches the file and nothing is
+thrown away, the cell goes amber, and a band at the top of the page counts them and names the
+first. Escape asks twice, because one keystroke between typing and losing it is not enough.
+
+The rest follows from that one rule, and each piece is a *close* that has to be handled rather
+than allowed to happen:
+
+- **A redraw takes every open cell down with it**, so a sort, a filter or a finished build check
+  waits and says so, and runs by itself the moment the last cell settles. It waits on a request
+  in flight as well as on unsaved text: a row rebuilt mid-save would show the old value and then
+  never hear the answer.
+- **Leaving the volume** is refused by name, and the hash is put back.
+- **Closing the tab** is a `beforeunload`.
+- **A save the server refuses reopens the cell** with what was typed, unsaved, with the schema's
+  own complaint on it. The alternative -- the old behaviour -- left the new value sitting in a
+  red *resting* cell, which is a cell claiming to show what is on disk while showing something
+  else. The only value a resting cell may show is one the server confirmed.
+
+**Typing a character at a resting cell opens it, seeded with that character**, the way a
+spreadsheet does: otherwise bulk entry costs an Enter to open and an Enter to save, and the
+opening one carries no information. It replaces what was there, and Escape twice brings it back.
+
+**All four arrows move a resting cell's focus**, and `step(td, rows, cols)` is one function for
+both axes because the only difference is which index moves. Down the column is the axis bulk
+entry runs along -- the same key for forty problems -- and across the row is the other thing
+people actually do, since the three author roles sit side by side and are usually filled in
+together. It **walks past what it cannot edit** rather than stopping at it: a problem with no
+`meta.yaml` puts a plain cell in the middle of a column, and sideways it is what carries the
+caret from `difficulty` back to `tags` in one keypress instead of eleven, over the read-only
+status marks and per-language file cells in between. In an *open* cell the arrows belong to the
+caret, and the vertical pair to the completion list.
+
+Two bugs made the old Enter do nothing at all, and both are worth knowing because neither is
+visible by reading one handler:
+
+- **A keydown in the open input bubbles to the cell**, and by the time it arrives `commit` has
+  closed the editor -- so a guard of "is a cell open" reads false and the cell's own handler
+  reopened the cell it had just written, swallowing the step to the next row. The guard is
+  `e.target`, which cannot go stale during a dispatch.
+- **The completion list preselected its first item**, so Enter meant *take this suggestion* and
+  never reached the cell. On a column with a vocabulary -- which is to say both of the columns
+  this editor exists for -- the one key that writes could not be pressed. Nothing is
+  preselected now; the list is something you step into with an arrow key.
+
+**`grid.js` was not in `_ASSETS`**, so editing it busted no cache and the browser went on running
+whatever it had. That is the third time a stale asset has read as a code fault here; the list in
+`tools/editor/app.py` is the thing to add a file to.
+
+### Which quote character a new value takes
+
+The old value's own, else **its siblings'**, else the file's majority, else `'`.
+
+The sibling step is not fussiness. An empty list carries no quote character, and filling in an
+unrecorded author is most of what this editor does, so the fallback decides the style of nearly
+every write. `29/drenched` is the case: giving its empty `solution:` a name wrote `["Mirko"]`
+beside its own `idea: ['Kvík']`, because that file's majority is fifteen double-quoted `derived:`
+expressions against nine single-quoted scalars -- a majority made of a different *kind* of scalar
+entirely. The sibling keys under one parent were written by one hand in one style.
+
+**And the counting has to see a flow list.** Counting `: "` against `: '` finds no evidence at
+all in `idea: ['Kvík']`, which is the exact shape of every sibling the author columns have, so
+the votes count `[`, `, ` and `: ` as openers alike.
+
+The 1374-meta no-op gate cannot catch any of this, which is worth remembering before trusting it
+again: it only ever *replaces* a value that is already there, and such a value carries its own
+quote character. The whole fallback is exercised only by the writes the gate does not make.
 
 ## A meta's content keys are actually validated now
 
@@ -2702,6 +2883,41 @@ that arrives from a content repository as a link to something in `$HOME`.
   says which. Three things exempt it: end of file, a next line Markdown needs a
   blank before anyway (list, figure, heading, another display), and a block
   indented inside a list item, where the next bullet is the break.
+- **What follows a display reference on its line must not contradict its punctuation.**
+  `(§ eq.x|disp('.') §)` expands to a whole `$$ … $$ {#eq:…}` block, and the filter ends its
+  output with a newline — so anything after the closing `§)` begins the line *below* the label.
+  That one fact makes two shapes that look alike behave completely differently, and
+  `display-trailing-text` is the check.
+
+  **A stop and nothing else is a stray mark.** It lands on its own line inside the display's
+  own paragraph, and the page prints a dot floating under the equation — a duplicate as well,
+  since `disp('.')` has already set that stop inside the block. Seven sites, every one in a
+  single language of its problem, which is the shape of a translator punctuating the sentence
+  by hand because that is what prose looks like everywhere else in the file. A `|disp` with no
+  argument followed by a comma is the same finding and the opposite fix — the mark belongs *in*
+  the filter — so the message names whichever applies.
+
+  **Prose after a display that has already ended the sentence** is the other half: `dispd`
+  followed by ` sein.` sets `α = 30°.` and then `sein.` below it, a full stop mid-sentence and
+  another at the real end. German's separable verbs are where it shows up, `29/curveball` and
+  `29/drenched/de`, and the fix is to drop the filter's argument rather than move the word.
+
+  **Prose after a display that did not end the sentence is correct and is not reported.**
+  `22/hop` writes `(§ eq.vxvvxgd|disp(',') §) amelynek két megoldása van.` and renders a comma,
+  a line break and the clause — a sentence carrying on round a display. `pool/bouncy-l` chains
+  three displays and two connectives on one line and renders all five correctly. The first
+  version of this check called those three a defect, on the reasoning that the text "lands on
+  the label line"; the renders are byte-identical whichever way the source is written, and that
+  is the only thing that settles it. **A plausible account of what the renderer does is not
+  evidence about what it does** — this is the second time in one sitting that reading the code
+  gave the wrong answer and rendering the file gave the right one.
+
+  One tail is exempt outright: a `]`, closing a construct the display sits *inside* —
+  `28/a12-speed` puts a display in an inline footnote in five languages.
+
+  **It was invisible to every other check**, which is worth remembering: `RE_DISPLAY_REF` is
+  anchored at end of line, so a trailing stop took the block out of `display-paragraph`'s sight
+  entirely. A check that only matches well-formed input cannot report input that is not.
 - **An answer file holds the answer, not a sentence about it.** `answer.md` is what a marker
   compares against, so it is the value and nothing else: `\dfrac{k(k+2)}{2k+1}`, not
   `\dfrac{h_2}{h_1} = \dfrac{k(k+2)}{2k+1}`. The symbol on the left restates the question, which

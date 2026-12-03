@@ -343,11 +343,26 @@ def author_placeholder(sources):
                                   f"person's name", unit.path)
 
 
+#: The two tags a sweep can apply without reading the problem: both say where a given *is*
+#: rather than what the problem is about, and both were applied mechanically, to every problem
+#: whose statement prints a figure. So neither is evidence that anybody has tagged this problem,
+#: and `tags-empty` goes on asking. Every other tag in the vocabulary -- `creative` and `troll`
+#: as much as `kinematics` -- was chosen by a person looking at the problem, and counts.
+MECHANICAL_TAGS = frozenset({'from-picture', 'from-graph'})
+
+
 @check('tags-empty', 'warning', 'No tags', modules=('naboj',))
 def tags_empty(sources):
     for unit in sources.unit_list:
-        if unit.meta and not unit.meta.get('tags'):
+        if not unit.meta:
+            continue
+        tags = unit.meta.get('tags') or []
+        if not tags:
             yield Finding('tags-empty', 'warning', 'the problem is untagged', unit.path)
+        elif set(tags) <= MECHANICAL_TAGS:
+            yield Finding('tags-empty', 'warning',
+                          'the only tags say where the problem\'s data is, not what it is about',
+                          unit.path)
 
 
 @check('tag-unknown', 'warning', 'A tag outside the vocabulary', modules=('naboj',))
@@ -385,6 +400,23 @@ RE_DISPLAY_REF = re.compile(
 
 #: `|dispd` and friends bind their punctuation in the name.
 _PUNCT_SUFFIX = {'d': '.', 'c': ',', 's': ';', 'q': '?', 'e': '!'}
+
+
+def reference_punctuation(m) -> str:
+    """
+    The terminal punctuation a display reference asks for, from either spelling.
+
+    Read off one match of `RE_DISPLAY_REF` or `RE_DISPLAY_TAIL`, which share these groups. The
+    `arr` family is why this is a function rather than a group: `arr` always takes a column
+    spec, so its punctuation is the *second* argument where every other filter's is the first,
+    and a second copy of that rule is a second thing to get wrong.
+    """
+    if m.group('asuf') or m.group('suf'):
+        return _PUNCT_SUFFIX[m.group('asuf') or m.group('suf')]
+    if m.group('aarg') is not None:
+        args = [a.strip().strip('\'"') for a in m.group('aarg').split(',')]
+        return args[1] if len(args) > 1 else ''
+    return (m.group('arg') or '').strip().strip('\'"')
 
 SENTENCE_ENDERS = frozenset('.?!')
 
@@ -424,15 +456,8 @@ def display_blocks(text):
         yield line_of(text, m.end()) - 1, punct, bool(m['indent'])
     # a *reference* is anchored at column 0 by `RE_DISPLAY_REF`, so it is never the indented case
     for m in RE_DISPLAY_REF.finditer(text):
-        if m.group('aarg') is not None:
-            # `arr('rclcl')` or `arr('rclcl', '.')` -- the columns come first, never the stop.
-            args = [a.strip().strip("'\"") for a in m.group('aarg').split(',')]
-            punct = (_PUNCT_SUFFIX[m.group('asuf')] if m.group('asuf')
-                     else (args[1] if len(args) > 1 else ''))
-        else:
-            punct = (_PUNCT_SUFFIX[m.group('suf')] if m.group('suf')
-                     else (m.group('arg') or '').strip().strip("'\""))
-        yield line_of(text, m.start()) - 1, punct, False
+        # `arr('rclcl')` or `arr('rclcl', '.')` -- the columns come first, never the stop.
+        yield line_of(text, m.start()) - 1, reference_punctuation(m), False
 
 
 @check('display-paragraph', 'warning',
@@ -482,6 +507,84 @@ def display_paragraph(sources):
                                f"either the blank line is spurious or the sentence wanted a full stop")
                 yield Finding('display-paragraph', 'warning', message,
                               unit.path, unit.label(lang, name), end + 1)
+
+
+#: The same reference as `RE_DISPLAY_REF`, but keeping whatever follows it instead of insisting
+#: there is nothing. The two cannot be one pattern: `display-paragraph` asks a question about the
+#: *next* line and so has to know it is looking at a display standing alone, which is exactly
+#: what this one is looking for the absence of. That is also why these sites were invisible --
+#: a trailing stop took the block out of the other check's sight entirely.
+RE_DISPLAY_TAIL = re.compile(
+    r"^[ \t]*\(§\s*eq\.\w+\s*\|\s*(?:"
+    r"(?:disp|align)(?:\((?P<arg>[^)]*)\)|(?P<suf>[dcsqe]))?"
+    r"|arr(?P<asuf>[dcsqe])?\((?P<aarg>[^)]*)\)"
+    r")\s*§\)(?P<tail>.*)$", re.MULTILINE)
+
+#: Punctuation and nothing else.
+RE_ONLY_PUNCTUATION = re.compile(r'^[.,;:!?]+$')
+
+
+@check('display-trailing-text', 'error',
+       'A display reference has nothing after it that contradicts its own punctuation')
+def display_trailing_text(sources):
+    """
+    `(§ eq.x|disp('.') §)` expands to a whole `$$ … $$ {#eq:…}` block, and the filter ends its
+    output with a newline -- so whatever is written after the closing `§)` begins the line below
+    the label. That is the fact the whole check turns on, and it was measured rather than
+    assumed, because it makes two shapes that look alike behave completely differently:
+
+    - **A stop, and nothing else.** `(§ eq.h1|disp('.') §).` puts a lone `.` on the line after
+      the label, inside the same paragraph as the display, and the page prints a dot floating
+      under the equation. `disp('.')` has already set that stop *inside* the block, so it is a
+      duplicate as well as a stray one. Seven sites, all in a single language of their problem,
+      which is the shape of a translator punctuating the sentence by hand because that is what
+      prose looks like everywhere else in the file. A `|disp` with no argument followed by a
+      comma is the same finding and the opposite fix -- the mark belongs *in* the filter -- so
+      the message names whichever applies.
+    - **Prose, after a display that has already ended the sentence.** `(§ eq.alpha|dispd §)
+      sein.` sets `α = 30°.` and then the word `sein.` below it: a full stop in the middle of a
+      sentence, and a second one at its real end. German's separable verbs are where this shows
+      up -- `29/curveball` and `29/drenched/de` both park the particle after the display -- and
+      the fix is to drop the filter's argument, not to move the word.
+
+    **Prose after a display that did not end the sentence is correct and is not reported.**
+    `22/hop` writes `(§ eq.vxvvxgd|disp(',') §) amelynek két megoldása van.` and renders a comma,
+    a line break and the clause, which is exactly a sentence carrying on round a display;
+    `pool/bouncy-l` chains three displays and two connectives on one line and renders all five
+    correctly. The first version of this check reported those three as "text lands on the label
+    line, not in a paragraph", which is false -- the renders are byte-identical whichever way
+    the source is written, and that is the only thing that settles it.
+
+    One tail is exempt outright: a `]`, which closes a construct the display is *inside* rather
+    than being left over after it. `28/a12-speed` puts a display in an inline footnote in five
+    languages, and the bracket is the footnote's own.
+    """
+    for unit in sources.unit_list:
+        seen = set()
+        for lang, name, text in unit.files():
+            place = unit.real_label(lang, name)
+            if place in seen:
+                continue
+            seen.add(place)
+            for m in RE_DISPLAY_TAIL.finditer(text):
+                tail = m.group('tail').strip()
+                if not tail or tail.startswith(']'):
+                    continue
+                written = reference_punctuation(m)
+                if RE_ONLY_PUNCTUATION.match(tail):
+                    message = (f"`{tail}` after the display prints as a stray mark under the "
+                               + (f"equation; the block already ends with `{written}`"
+                                  if written and written in ',.;?!'
+                                  else "equation; the punctuation belongs inside the filter, "
+                                       f"as `disp('{tail[0]}')`"))
+                elif written in SENTENCE_ENDERS:
+                    message = (f"the display ends the sentence with `{written}` and then "
+                               f"{tail[:30]!r} carries it on; the stop belongs after those "
+                               f"words, so the filter should take none")
+                else:
+                    continue                    # a sentence carrying on round a display
+                yield Finding('display-trailing-text', 'error', message,
+                              unit.path, unit.label(lang, name), line_of(text, m.start()))
 
 
 # --- translated words -------------------------------------------------------
