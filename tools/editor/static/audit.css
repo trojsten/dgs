@@ -292,3 +292,131 @@ table.words td.term { color: #c9a; font-family: var(--mono, monospace); }
    languages on purpose. */
 table.words td.absent { color: #555; }
 table.words td.broken { color: #d78; font-style: italic; white-space: normal; }
+
+/* --- editable meta cells --------------------------------------------------------------------
+   The four meta columns and `difficulty` are written straight into `meta.yaml` through
+   `/api/meta`, one key per request. What the styling has to carry is that an edit *happened* and
+   whether it landed, because the grid is the only feedback there is -- the file is not on screen.
+
+   Deliberately quiet at rest. A thousand cells with a visible affordance each would read as a
+   thousand things wanting attention, which is the opposite of what the page is for: the dotted
+   underline appears on hover and focus, and nothing else distinguishes an editable cell from the
+   read-only ones beside it. */
+table.grid td.editable { cursor: text; }
+table.grid td.editable:hover .val,
+table.grid td.editable:hover .unset { border-bottom: 1px dotted #678; }
+table.grid td.editable:focus {
+  outline: 1px solid #4a6b8a;
+  outline-offset: -1px;
+}
+/* `\2014` in the cell's own colour would read as a value; this is the border colour, so a blank
+   says "nothing recorded" rather than "a dash is recorded". 862 of them are the honest state of
+   an archive spanning volumes 02 to 29, not 862 defects. */
+table.grid td.editable .unset { color: #4a4a4a; }
+
+table.grid td.saving { background: #2a3038; }
+table.grid td.saved { background: #233a28; transition: background 0.8s ease-out; }
+/* A refusal stays until the cell is edited again: the schema said no -- a tag outside the
+   vocabulary, a difficulty that is not a number -- and the message is in the title. */
+table.grid td.failed { background: #3d2222; }
+table.grid td.failed:not(.editing)::after { content: " !"; color: #f9a; }
+
+/* **Unsaved**: open, and holding text that is not on disk. The grid writes on Enter and on
+   nothing else, so this is a state a cell can sit in indefinitely -- amber rather than red,
+   because nothing is wrong, and loud because the only copy of that text is on this screen. */
+table.grid td.dirty input.cell-input {
+  border-color: #b9821f;
+  background: #2a2213;
+}
+/* One Escape has warned and the next throws the typing away. */
+table.grid td.armed input.cell-input {
+  border-color: #d06060;
+  background: #35201f;
+}
+
+table.grid td.editable { position: relative; }
+/* The prose columns clip to keep a row one line tall; an open cell must not, or the completion
+   list is cut off at the column's own width. */
+table.grid.files td.editing { overflow: visible; }
+table.grid input.cell-input {
+  width: 100%;
+  box-sizing: border-box;
+  background: #1b1b1b;
+  color: #e8e8e8;
+  border: 1px solid #4a6b8a;
+  border-radius: 2px;
+  padding: 0.1rem 0.25rem;
+  font: inherit;
+  font-size: 0.78rem;
+}
+
+/* The completion list. It is positioned against the cell and escapes the table's clipping, so
+   the gloss beside a tag -- `oscillation` against `pendulum` -- is readable at the moment
+   somebody is choosing between the two. */
+ul.cell-suggest {
+  position: absolute;
+  z-index: 40;
+  left: 0;
+  top: 100%;
+  min-width: 100%;
+  max-width: 26rem;
+  margin: 2px 0 0;
+  padding: 2px 0;
+  list-style: none;
+  background: #22262b;
+  border: 1px solid #3f4a56;
+  border-radius: 3px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+  max-height: 15rem;
+  overflow-y: auto;
+}
+ul.cell-suggest li {
+  display: flex;
+  gap: 0.6rem;
+  align-items: baseline;
+  padding: 0.12rem 0.5rem;
+  white-space: nowrap;
+  cursor: pointer;
+}
+ul.cell-suggest li.active { background: #31465c; }
+ul.cell-suggest .s-val { color: #e8e8e8; font-size: 0.8rem; }
+/* The gloss for a tag, and for a person the number of problems already crediting them -- which
+   is the whole defence against adding a second spelling of somebody who is in the corpus 207
+   times. Dimmer than the name, because it is evidence and not the choice. */
+ul.cell-suggest .s-note {
+  color: #8a8a8a;
+  font-size: 0.72rem;
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+table.grid td.diff, table.grid th.diff { width: 2.6rem; }
+
+
+/* The unsaved band. Hidden unless something is outstanding, and then unmissable: the grid does
+   not write when a cell loses focus, so an unsaved cell can be three screens up and this is the
+   only thing that says so. */
+#unsaved {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.3rem 0.7rem;
+  background: #4a3a14;
+  border-bottom: 1px solid #b9821f;
+  color: #f3dca4;
+  font-size: 0.82rem;
+}
+#unsaved[hidden] { display: none; }
+#unsaved .spacer { flex: 1; }
+#unsaved button {
+  font-size: 0.78rem;
+  padding: 0.12rem 0.5rem;
+  background: #2a2213;
+  color: #f3dca4;
+  border: 1px solid #b9821f;
+  border-radius: 2px;
+  cursor: pointer;
+}
+#unsaved button:hover { background: #3a2f18; }
+#unsaved #unsaved-discard { border-color: #8a5a5a; color: #e9b8b8; }

@@ -18,6 +18,18 @@
     <span id="status"></span>
   </header>
 
+  <!-- Only ever visible when a cell holds text that is not on disk. The grid does not write on
+       blur, so an unsaved cell can be far off screen; this is what says so. -->
+  <div id="unsaved" hidden>
+    <span id="unsaved-count"></span>
+    <span class="spacer"></span>
+    <button id="unsaved-go" title="Put the caret back in the first unsaved cell">Go to it</button>
+    <button id="unsaved-save" title="Write every unsaved cell, as Enter would">Save all</button>
+    <button id="unsaved-discard" title="Throw away what was typed and show what is on disk">
+      Discard
+    </button>
+  </div>
+
   <main id="audit-main">
     <!-- Every scope in every module. This is the picker: the table is more useful than a select,
          because the numbers are the reason you are choosing a volume in the first place. -->
@@ -54,6 +66,8 @@
     </section>
   </main>
 
+  <!-- `grid.js` first: `audit.js` calls into it as the table is drawn. -->
+  <script src="/static/grid.js?v={{ assets }}"></script>
   <script src="/static/audit.js?v={{ assets }}"></script>
 </body>
 </html>
