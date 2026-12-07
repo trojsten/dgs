@@ -140,6 +140,18 @@ hand-written version of the same sweep actually produced.
 `answer-interval.md` is the set of answers a marker accepts, so it is **the span over every
 admissible value of every constant, and nothing else**. No padding.
 
+**And never over two readings of the statement.** `g`'s 9.80665 against the sheet's 10 is a
+trade the sheet makes on purpose, and both numbers are legitimate arithmetic on the same
+problem; two interpretations are two different problems, and only one of them was set. A band
+that exists because the answer moves with a modelling choice the statement leaves open is a
+formulation defect wearing a marking decision's clothes, and widening the interval ships the
+ambiguity to every team instead of resolving it once. Fix the sentence -- usually one clause
+stating the piece of physics a solver is not expected to supply -- and the interval collapses
+to the single value it should always have been. `pool/marketing` was caught doing exactly this:
+holding the tyre's loss at the quoted 18 W rather than letting it grow with the speed moved the
+answer from 0.357 % to 0.369 %, and the cure was to say in the statement that rolling
+resistance is a force that does not depend on speed, not to print `0.35 - 0.37`.
+
 Admissible means two values per constant: the one in `core/data/constants.yaml`, and the one
 the constants sheet prints — that constant's `digits:` applied, which is what `.approx`
 returns. The competitor is holding the sheet, so both are legitimate arithmetic.
