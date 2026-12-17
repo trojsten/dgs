@@ -8,7 +8,7 @@ class SeminarRoundValidator(FileSystemValidator):
     _schema = Schema({
         Regex(r'0[1-8]'): {
             'problem.md': File,
-            'solution.md': File,
+            Optional('solution.md'): File,
             # Anything else the problem carries: a data set, a photo, a Google Earth track, a
             # script the author wrote to check the answer. This used to be a whitelist of eight
             # extensions, which meant every new kind of attachment failed the whole round until

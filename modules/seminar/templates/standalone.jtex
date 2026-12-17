@@ -71,7 +71,7 @@
         \subsection{%
             \texorpdfstring{%
                 \large \textbf{(* title *)} \hfill \normalsize%
-                (* credits.worth(problem) if part == 'problem' else credits.credits(problem) *)%
+                (* credits.worth(problem) if part == 'problem' else credits.credits(problem, competition) *)%
             }{%
                 (* round *).(* number|int *) (* title *)%
             }%

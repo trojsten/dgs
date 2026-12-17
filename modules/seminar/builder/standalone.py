@@ -31,18 +31,19 @@ def build(launch: Path, unit: str, output: Path, template_root: Path) -> None:
     unit_path = Path(launch) / unit
 
     meta = read_yaml(unit_path / 'meta.yaml')
+    competition_meta = read_yaml(Path(launch) / competition / 'meta.yaml')
 
     context = Context(
         unit,
         module='seminar',
         unit=unit,
-        competition={'id': competition},
+        competition={'id': competition, 'hacks': competition_meta.get('hacks') or {}},
         volume=volume,
         semester=semester,
         round=round_,
         number=number,
         # `sk` for every seminar there has ever been, but read it rather than assume it.
-        language=read_yaml(Path(launch) / competition / 'meta.yaml').get('language', 'sk'),
+        language=competition_meta.get('language', 'sk'),
         # The booklet heads a problem with its title; fall back to the directory name, which is
         # what an unconverted or brand new problem has instead.
         title=meta.get('title') or number,

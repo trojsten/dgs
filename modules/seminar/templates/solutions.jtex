@@ -4,4 +4,4 @@
 (@ set kind = 'solution' @)
 (@ set kind_verbose = 'riešenia' @)
 
-(@ block heading_inner @)(* credits.credits(problem) *)(@ endblock heading_inner @)
+(@ block heading_inner @)(* credits.credits(problem, competition) *)(@ endblock heading_inner @)

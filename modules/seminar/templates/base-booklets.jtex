@@ -46,8 +46,9 @@
     \setcounter{section}{(* round.number *)}
     (@ block inner @)(@ endblock @)
 
-    (@ for problem in round.problems @)%
+    (@ for problem in round.problems if kind != 'solution' or problem.has_solution @)%
         \setcounter{problem}{(* problem.number *)}%
+        \setcounter{subsection}{(* problem.number - 1 *)}%
         \setActive{\rootDirectory/(* module.id *)/(* competition.id *)/(* volume.id *)/(* semester.id *)/(* round.id *)/(* problem.id *)}%
         \hypertarget{(* volume.id *)(* semester.id *)(* round.id *)(* problem.id *)-(* kind *)}{
             \subsection{%
