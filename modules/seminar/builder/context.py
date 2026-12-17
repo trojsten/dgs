@@ -158,6 +158,7 @@ class ContextProblem(ContextSeminar):
         'number': And(int, lambda x: 1 <= x),
         'evaluation': persons,
         'solution': persons,
+        'has_solution': bool,
         'points': {
             'description': And(int, lambda x: x >= 0),
             Optional('code'): And(int, lambda x: x >= 0),
@@ -172,7 +173,9 @@ class ContextProblem(ContextSeminar):
 
         vol = ContextVolume(self.root, competition, volume)
         categories = vol.data['categories']
-        self.add(categories=categories[problem - 1])
+        solution = self.node_path(competition, volume, semester, issue, problem) / 'solution.md'
+        self.add(categories=categories[problem - 1],
+                 has_solution=solution.is_file() and bool(solution.read_text().strip()))
 
 
 class ContextRoundFull(ContextRound):

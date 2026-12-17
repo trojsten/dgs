@@ -139,6 +139,8 @@ build/seminar/%.html: \
 build/seminar/%/problems.tex build/seminar/%/solutions.tex build/seminar/%/solutions-full.tex build/seminar/%/instagram.tex: \
 	modules/seminar/templates/$$(subst .tex,.jtex,$$(notdir $$@)) \
 	$$(SEMINAR_TEMPLATES) \
+	$$(dir $$(wildcard source/seminar/$$*/*/meta.yaml)) \
+	$$(wildcard source/seminar/$$*/*/solution.md) \
 	$$(wildcard source/seminar/$$*/*/meta.yaml) \
 	source/seminar/$$*/meta.yaml
 	$(call prepare_arguments_round,round)

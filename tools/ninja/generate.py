@@ -917,8 +917,12 @@ def seminar_edges(repo: pathlib.Path, scope: str, w: Writer) -> dict:
                                pictures=_beside(drawings, rel), nested=False))
 
     outdir = f'build/seminar/{scope}'
+    # Booklet headings depend on which solutions exist and have text. Directory
+    # mtimes also catch a removed solution.md after graph regeneration.
+    solution_inputs = [str(path.relative_to(repo)) for p in problems
+                       for path in (p, p / 'solution.md') if path.exists()]
     build([f'{outdir}/{name}.tex' for name in ROUND_DOCUMENTS], 'round', None,
-          implicit=[*templates,
+          implicit=[*templates, *solution_inputs,
                     f'source/seminar/{scope}/meta.yaml',
                     *sorted(str((p / 'meta.yaml').relative_to(repo)) for p in problems)],
           variables={'competition': competition, 'volume': volume_id, 'semester': semester,
