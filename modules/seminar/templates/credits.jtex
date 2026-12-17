@@ -18,13 +18,14 @@
     (@- endif -@)
 (@- endmacro @)
 
-(# `vzorák Pat, opravovala Mat`. The suffix follows the gender of whoever marked it, which is
-   `format_gender_suffix`'s whole job. #)
-(@ macro credits(problem) -@)
+(# A single team name can represent several markers. #)
+(@ macro credits(problem, competition) -@)
     (@- if problem.solution -@)
         vzorák (* problem.solution|format_people(func=textbf) *)
     (@- endif -@)
     (@- if problem.evaluation -@)
-        , opravoval(* problem.evaluation|format_gender_suffix *) (* problem.evaluation|format_people(func=textbf) *)
+        (@- set plural_names = competition.get('hacks', {}).get('pluralNames', []) -@)
+        (@- set group = problem.evaluation|length == 1 and problem.evaluation[0].name in plural_names -@)
+        , opravoval(* 'i' if group else problem.evaluation|format_gender_suffix *) (* problem.evaluation|format_people(func=textbf) *)
     (@- endif -@)
 (@- endmacro @)

@@ -59,6 +59,8 @@ render/seminar/%.svg:\
 
 # % <competition>/<volume>/<semester>/<round>/<problem>
 build/seminar/%/build-standalone: \
+	$$(wildcard source/seminar/$$(firstword $$(subst /, ,$$*))/meta.yaml) \
+	$$(wildcard source/seminar/$$*/meta.yaml) \
 	$(SEMINAR_TEMPLATES)
 	@mkdir -p $(dir $@)
 	@echo -e '$(c_action)Building standalone for $(c_filename)$*$(c_action):$(c_default)'
@@ -139,6 +141,7 @@ build/seminar/%.html: \
 build/seminar/%/problems.tex build/seminar/%/solutions.tex build/seminar/%/solutions-full.tex build/seminar/%/instagram.tex: \
 	modules/seminar/templates/$$(subst .tex,.jtex,$$(notdir $$@)) \
 	$$(SEMINAR_TEMPLATES) \
+	$$(wildcard source/seminar/$$(firstword $$(subst /, ,$$*))/meta.yaml) \
 	$$(dir $$(wildcard source/seminar/$$*/*/meta.yaml)) \
 	$$(wildcard source/seminar/$$*/*/solution.md) \
 	$$(wildcard source/seminar/$$*/*/meta.yaml) \

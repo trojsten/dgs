@@ -851,6 +851,10 @@ def seminar_edges(repo: pathlib.Path, scope: str, w: Writer) -> dict:
     templates = sorted(str(p.relative_to(repo))
                        for p in (repo / 'modules/seminar/templates').rglob('*.jtex'))
 
+    # Both booklet and preview headings use the competition's plural names.
+    if (repo / competition_meta).is_file():
+        templates.append(competition_meta)
+
     # `source/seminar/<competition>/.static/` is what every round of that competition inputs:
     # the format override, the logo, and the intro and rules templates. `module.mk` copied the
     # whole tree with one `cp -r` whose own target it never touched, so it depended on nothing
