@@ -33,3 +33,6 @@ Note that a fresh clone has an **empty `source/`**: the content lives in separat
 that are not submodules of this one, so there is no `git submodule` step. install.md lists them,
 and so does the editor when it finds nothing to edit.
 
+For FKS, see the [publishing guide in Slovak](FKS.md) for previewing a round, selecting
+solutions and publishing HTML, figures and PDFs to the `web` branch.
+
